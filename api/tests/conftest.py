@@ -78,3 +78,36 @@ async def client(db_session: AsyncSession) -> AsyncIterator[httpx.AsyncClient]:
         yield http
 
     app.dependency_overrides.clear()
+
+
+@pytest.fixture
+async def seeded_content(db_session: AsyncSession) -> None:
+    """Publish the shipped word bank inside this test's transaction.
+
+    CI starts from a migrated but **unseeded** database, so a test that plays a
+    content game cannot assume ``python -m app.cli seed`` has run (that was the
+    2026-11-30 CI failure: only a developer's seeded database hid the
+    dependency). The packs record who wrote and checked them, so this makes the
+    two staff accounts they need rather than seeding the whole demo school.
+    """
+    from app.games.content_seed import seed_content
+    from app.identity.models import Role
+
+    from tests.factories import make_school, make_user
+
+    school = await make_school(db_session, "Seed School")
+    author = await make_user(
+        db_session,
+        school=school,
+        role=Role.coach,
+        code="SEED-AUTHOR",
+        preferred="Word Writer",
+    )
+    reviewer = await make_user(
+        db_session,
+        school=school,
+        role=Role.school_admin,
+        code="SEED-CHECKER",
+        preferred="Word Checker",
+    )
+    await seed_content(db_session, staff=(author, reviewer))

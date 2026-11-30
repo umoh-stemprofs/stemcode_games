@@ -289,21 +289,37 @@ def _item_id(band: str, answer: str) -> uuid.UUID:
     return uuid.uuid5(NAMESPACE, f"{band}:{answer}")
 
 
-async def seed_content(session: AsyncSession) -> dict[str, int]:
-    """Publish the starter packs. Idempotent: re-running adds nothing."""
+async def seed_content(
+    session: AsyncSession, *, staff: tuple[User, User] | None = None
+) -> dict[str, int]:
+    """Publish the starter packs. Idempotent: re-running adds nothing.
+
+    ``staff`` lets a caller supply the author and reviewer instead of the demo
+    ones. Tests use it so they can publish the real bank without seeding the
+    whole demo school into the database under test.
+    """
     payloads = item_payloads()
 
     # With three roles (D-37) the words belong to staff: the coach who writes
     # them, and the school admin whose school the bank came from. Both still
     # exist, so a fresh database seeds the same way every time.
-    author = (
-        (await session.execute(select(User).where(User.student_code == "A-9005"))).scalars().first()
-    )
-    reviewer = (
-        (await session.execute(select(User).where(User.student_code == "A-9001"))).scalars().first()
-    )
-    if author is None or reviewer is None:
-        raise ValueError("seed identity first: the staff accounts are missing")
+    author: User | None
+    reviewer: User | None
+    if staff is not None:
+        author, reviewer = staff
+    else:
+        author = (
+            (await session.execute(select(User).where(User.student_code == "A-9005")))
+            .scalars()
+            .first()
+        )
+        reviewer = (
+            (await session.execute(select(User).where(User.student_code == "A-9001")))
+            .scalars()
+            .first()
+        )
+        if author is None or reviewer is None:
+            raise ValueError("seed identity first: the staff accounts are missing")
 
     packs = 0
     items = 0

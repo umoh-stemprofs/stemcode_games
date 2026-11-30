@@ -28,6 +28,10 @@ from tests.factories import build_world, login, make_user
 
 URL = "/api/games/offline/packs"
 
+# A pack can only be downloaded from words that exist, and CI's database is
+# migrated but not seeded.
+pytestmark = pytest.mark.usefixtures("seeded_content")
+
 
 def _forbidden_keys(value: object) -> set[str]:
     found: set[str] = set()

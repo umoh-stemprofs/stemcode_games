@@ -174,6 +174,23 @@ async def record_action(
     return accrual.granted_seconds
 
 
+async def pause_clock(
+    session: AsyncSession, *, user: User, session_id: uuid.UUID, now: dt.datetime | None = None
+) -> None:
+    """A hidden tab in a live match: charge nothing for the gap, change nothing else.
+
+    The REST heartbeat pauses the *session* when a tab hides, because a solo
+    round has to be resumable. A live match is shared, so hiding your tab must
+    not pause the board for the other learner — only your own clock stops. The
+    gap is never billed, which is the same promise pause and resume make (P3-T04).
+    """
+    now = now or dt.datetime.now(dt.UTC)
+    await _load(session, user=user, session_id=session_id)
+    tz = await access.school_timezone(session, user.school_id)
+    await play_clock.reset_clock(session, user_id=user.id, school_timezone=tz, at=now)
+    await session.commit()
+
+
 async def pause(
     session: AsyncSession, *, user: User, session_id: uuid.UUID, now: dt.datetime | None = None
 ) -> None:

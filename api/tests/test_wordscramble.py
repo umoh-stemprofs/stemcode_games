@@ -35,6 +35,10 @@ from tests.factories import build_world, login
 
 NOW = dt.datetime(2026, 11, 14, 9, 0, tzinfo=dt.UTC)  # 10:00 in Lagos
 
+# The whole file plays or inspects the starter bank, and a migrated database is
+# not seeded, so every test publishes the real words first.
+pytestmark = pytest.mark.usefixtures("seeded_content")
+
 
 def _forbidden_keys(value: object) -> set[str]:
     found: set[str] = set()

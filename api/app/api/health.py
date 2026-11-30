@@ -15,12 +15,16 @@ from app.core.db import ping_db
 router = APIRouter(tags=["health"])
 
 
+# HEAD as well as GET: probes (wait-on in CI, uptime monitors, nginx checks)
+# ask for liveness with a HEAD and treat a 405 as "down".
 @router.get("/health")
+@router.head("/health")
 async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
 @router.get("/ready")
+@router.head("/ready")
 async def ready(request: Request) -> JSONResponse:
     database_ok = await ping_db()
     cache = request.app.state.cache

@@ -27,7 +27,8 @@ from app.api import realtime
 from app.core.errors import NotFoundError
 from app.games import repository as repo
 from app.games.domain import checkers as rules
-from app.games.services import live, sessions
+from app.games.domain.access import local_date
+from app.games.services import access, live, sessions
 from app.identity.models import Role
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -873,3 +874,79 @@ async def test_every_move_is_made_under_the_row_lock(
             db_session, user=world.learner_a, session_id=row.id, now=NOW + dt.timedelta(seconds=5)
         )
     )
+
+
+# ------------------------------------------------------------------ play time
+async def _clock_at(db: AsyncSession, user, *, seconds_before: int) -> dt.date:
+    """The learner's clock row for today, last counted a while ago.
+
+    A real learner already has this row: their first action of the day creates
+    it at that moment, and only the gaps after it are charged.
+    """
+    timezone = await access.school_timezone(db, user.school_id)
+    day = local_date(NOW, timezone)
+    await repo.ensure_play_clock(
+        db, user_id=user.id, local_date=day, now=NOW - dt.timedelta(seconds=seconds_before)
+    )
+    await db.commit()
+    return day
+
+
+async def test_a_move_charges_the_player_who_moved(client, db_session: AsyncSession) -> None:
+    """D-11, P8-T04: a live match spends the day, for the learner who acted.
+
+    Before this, only solo games charged: the socket ping that was meant to be
+    the match's heartbeat was never sent, and a move charged nothing, so a whole
+    afternoon of Checkers cost no allowance at all.
+    """
+    world = await build_world(db_session)
+    row = await _started(db_session, world)
+    fresh = await repo.get_session(db_session, row.id)
+    assert fresh is not None
+    on_turn = _on_turn(fresh.config, world)
+    waiting = _waiting(fresh.config, world)
+
+    day = await _clock_at(db_session, on_turn, seconds_before=30)
+    await _clock_at(db_session, waiting, seconds_before=30)
+
+    _seat, move_key = await _seat_and_move(db_session, fresh, on_turn)
+    await live.submit(
+        db_session,
+        user=on_turn,
+        session_id=row.id,
+        client_move_id=uuid.uuid4().hex * 2,
+        expected_move_number=1,
+        move_key=move_key,
+        now=NOW,
+    )
+
+    # The gap since their last counted moment, capped at 30 s like every other
+    # accrual. The waiting player is charged by their own ping, not by this one.
+    assert await repo.used_seconds(db_session, user_id=on_turn.id, local_date=day) == 30
+    assert await repo.used_seconds(db_session, user_id=waiting.id, local_date=day) == 0
+
+
+async def test_hiding_your_tab_in_a_match_costs_nothing(
+    client, db_session: AsyncSession
+) -> None:
+    """A background tab is not play, and it must not pause the other learner's board."""
+    world = await build_world(db_session)
+    row = await _started(db_session, world)
+    fresh = await repo.get_session(db_session, row.id)
+    assert fresh is not None
+    player = _on_turn(fresh.config, world)
+    day = await _clock_at(db_session, player, seconds_before=60)
+
+    # Hidden: the ping says `visible: false`, which resets the gap.
+    await sessions.pause_clock(db_session, user=player, session_id=row.id, now=NOW)
+    # Back ten seconds later: only those ten seconds are theirs to pay.
+    await sessions.record_action(
+        db_session, user=player, session_id=row.id, now=NOW + dt.timedelta(seconds=10)
+    )
+
+    assert await repo.used_seconds(db_session, user_id=player.id, local_date=day) == 10
+
+    # The match is untouched: hiding one tab never pauses the shared board.
+    still = await repo.get_session(db_session, row.id)
+    assert still is not None
+    assert still.status == "active"

@@ -39,6 +39,7 @@ from app.games.domain import checkers as rules
 from app.games.domain import invites as invite_rules
 from app.games.models import GameResult, GameSession
 from app.games.services import access, xp
+from app.games.services import clock as play_clock
 from app.identity.models import User
 
 GAME_ID = "checkers"
@@ -550,6 +551,16 @@ async def submit(
         events.append({"type": "match.ended", "session_id": str(row.id)})
     else:
         await session.commit()
+
+    # A move is proof of play, so it charges the learner who made it — the same
+    # single accrual function the solo games use, so a ping and a move inside
+    # one interval are never charged twice (P3-T05, D-26). The waiting player
+    # is charged by their own ping, in their own browser.
+    timezone = await access.school_timezone(session, user.school_id)
+    await play_clock.record_activity(
+        session, user_id=user.id, school_timezone=timezone, at=now, source="action"
+    )
+    await session.commit()
 
     return await snapshot(session, row=row, user=user, now=now), events
 

@@ -75,6 +75,17 @@ export type LiveCreated = {
 
 export type Ticket = { ticket: string; expires_in: number };
 
+/**
+ * The heartbeat of a live match (P8-T04, D-11).
+ *
+ * The server charges play time to the learner, and for a match the only evidence
+ * that a learner is still there is this ping: every 15 seconds while the tab is
+ * visible, for both players, whether it is their turn or not. Hiding the tab
+ * sends one `visible: false` ping, which stops the charge and leaves the board
+ * running for the opponent.
+ */
+const PING_MS = 15_000;
+
 /** A frame from the server. `match.state` carries a whole snapshot of *this* player. */
 export type ServerEvent =
   | ({ type: "match.state"; seq?: number } & LiveState)
@@ -90,6 +101,7 @@ export class LiveSocket {
   private closed = false;
   private retry = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private ping: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     private readonly sessionId: string,
@@ -103,7 +115,34 @@ export class LiveSocket {
 
   connect() {
     this.closed = false;
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", this.onVisibility);
+    }
     void this.open();
+  }
+
+  /** Tab hidden: one last ping says "do not bill me for this". Visible: back on the clock. */
+  private readonly onVisibility = () => {
+    if (typeof document === "undefined") return;
+    if (document.visibilityState === "hidden") {
+      this.stopPing();
+      this.send({ type: "ping", visible: false });
+    } else {
+      this.send({ type: "ping" });
+      this.startPing();
+    }
+  };
+
+  private startPing() {
+    this.stopPing();
+    // Only a live (connected) socket can be charged; a retry restarts this.
+    if (!this.connected) return;
+    this.ping = setInterval(() => this.send({ type: "ping" }), PING_MS);
+  }
+
+  private stopPing() {
+    if (this.ping) clearInterval(this.ping);
+    this.ping = null;
   }
 
   private async open() {
@@ -122,6 +161,12 @@ export class LiveSocket {
       this.retry = 0;
       this.handlers.onOpen();
       this.send({ type: "match.join" });
+      // A tab that is already in the background is not play: no charge until
+      // the learner comes back (the visibility handler starts it then).
+      if (typeof document === "undefined" || document.visibilityState !== "hidden") {
+        this.send({ type: "ping" });
+        this.startPing();
+      }
     };
 
     socket.onmessage = (message) => {
@@ -135,6 +180,7 @@ export class LiveSocket {
 
     socket.onclose = () => {
       this.socket = null;
+      this.stopPing();
       this.handlers.onClose();
       this.scheduleRetry();
     };
@@ -156,6 +202,10 @@ export class LiveSocket {
 
   close() {
     this.closed = true;
+    this.stopPing();
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", this.onVisibility);
+    }
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     this.socket?.close();

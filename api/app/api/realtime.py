@@ -301,7 +301,21 @@ async def _receive(
             try:
                 if kind == "ping":
                     await _touch_presence(cache, user.id, "in_match", session_id)
-                    await lifecycle.record_action(session, user=user, session_id=session_id)
+                    # The socket ping *is* the heartbeat for a live match (P8-T04,
+                    # D-11): every 15 s while the tab is visible, charged to this
+                    # learner through the one accrual function. A hidden tab sends
+                    # `visible: false`, which resets the gap instead of billing it,
+                    # so a tab in the background costs nothing — and the opponent's
+                    # board is untouched, because this is one learner's clock.
+                    if message.get("visible", True) is not False:
+                        if row.status == "active":
+                            await lifecycle.record_action(
+                                session, user=user, session_id=session_id
+                            )
+                    else:
+                        await lifecycle.pause_clock(
+                            session, user=user, session_id=session_id
+                        )
                     snapshot = await live.snapshot(session, row=row, user=user)
                     await _send(
                         websocket,
