@@ -2458,6 +2458,8 @@ export interface components {
              * @default false
              */
             online: boolean;
+            /** Invitation Id */
+            invitation_id?: string | null;
             /** Sentence */
             sentence: string;
         };

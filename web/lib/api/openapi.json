@@ -5865,6 +5865,18 @@
             "title": "Online",
             "default": false
           },
+          "invitation_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invitation Id"
+          },
           "sentence": {
             "type": "string",
             "title": "Sentence"

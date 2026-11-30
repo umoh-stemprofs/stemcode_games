@@ -16,15 +16,17 @@ router = APIRouter(tags=["health"])
 
 
 # HEAD as well as GET: probes (wait-on in CI, uptime monitors, nginx checks)
-# ask for liveness with a HEAD and treat a 405 as "down".
+# ask for liveness with a HEAD and treat a 405 as "down". The HEAD variants are
+# left out of the schema on purpose: the browser never calls them, so publishing
+# them would only churn the generated client.
 @router.get("/health")
-@router.head("/health")
+@router.head("/health", include_in_schema=False)
 async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
 @router.get("/ready")
-@router.head("/ready")
+@router.head("/ready", include_in_schema=False)
 async def ready(request: Request) -> JSONResponse:
     database_ok = await ping_db()
     cache = request.app.state.cache
